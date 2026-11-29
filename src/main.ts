@@ -1,37 +1,125 @@
 import './style.css';
 import { mat3, mat4 } from 'gl-matrix';
-import { ATTRIB, createFixedFunction, LIGHTING } from './vendor/ff/ff';
+import { ATTRIB, createFixedFunction, LIGHTING, TEXTURE_2D, TEXTURE_UNIT } from './vendor/ff/ff';
+import type { Color } from './vendor/ff/ff';
+import woodUrl from './textures/Wood_07-512x512.png';
+import metalUrl from './textures/metal.png';
+import camoUrl from './textures/camo.png';
+import bushUrl from './textures/bush.png';
+import grassUrl from './textures/grass.png';
+import skyUrl from './textures/sky.png';
+import rubberUrl from './textures/caucho.png';
 import {
+  Arbusto,
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   CLEAR_COLOR,
   COLORS,
+  COLORES_TANQUE,
   INDICES,
   PLANO_VERTICES,
-  CUBO_VERTICES,
-  BARRA,
-  BARRA_INDICES,
+  CAJA_VERTICES,
+  QUAD_VERTICES,
+  QUAD_INDICES,
+  BUSH_ASPECT,
   Esfera,
   Cilindro,
-  Particula,
   State,
+  Nodo,
   NORMAL_OFFSET_BYTES,
   STRIDE_BYTES,
+  UV_OFFSET_BYTES,
+  TANQUE_INICIO_X,
+  TANQUE_INICIO_Z,
+  TANQUE_RUMBO_INICIO,
+  VEL_TORRETA,
+  CHASIS_TAMANO,
+  CHASIS_Y,
+  TORRETA_Y,
+  CANON_Y,
+  CANON_RADIO,
+  CANON_ALTURA,
+  RUEDA_RADIO,
+  RUEDA_ANCHO,
+  RUEDA_VIA,
+  RUEDAS_Z,
+  CAMARA_PRIMERA,
+  CAMARA_TERCERA,
+  CANTIDAD_CAMARAS,
+  OBSTACULOS,
+  ARBUSTOS,
+  CANTIDAD_GRAMA,
+  UI_ANCHO,
+  UI_ALTO,
+  CAMARA_CENITAL,
 } from './constants';
 
 import {
   generarTargets,
+  generarParedes,
+  generarGrama,
   actualizarFisica,
-  actualizarParticulas,
-  disparar
+  disparar,
+  reiniciar,
+  moverTanque,
+  calcularCamara,
+  actualizarArbol,
+  nuevoNodo,
+  hayLineaDeVista,
 } from './funciones';
 
+import {
+  iniciarAudio,
+  sonidoDisparo,
+  sonidoExplosion,
+  sonidoRodaje,
+  sonidoChoque,
+  sonidoAlerta,
+  sonidoZoom,
+  sonidoLaser,
+} from './sonido';
+
+import { PAREDES, TARGETS, ALTO_PAREDES, GROSOR_PAREDES } from './niveles/nivel1';
 
 type FF = ReturnType<typeof createFixedFunction>;
 
-const CUBE_SPEED = 0.5; // Unidades que se mueve por segundo
 const CYLINDER_SPEED = 60;
 const MAX_DT = 0.1; // seconds
+const TAMANO_SKYBOX = 40; // arista del cubo del cielo, centrado en el ojo
+
+// Una malla es un VAO más la cantidad de índices que hay que dibujar.
+interface Malla {
+  vao: WebGLVertexArrayObject;
+  n: number;
+}
+
+interface Recursos {
+  plano: Malla;
+  caja: Malla;
+  esfera: Malla;
+  canon: Malla;
+  rueda: Malla;
+  quad: Malla;
+  madera: WebGLTexture;
+  metal: WebGLTexture;
+  camo: WebGLTexture;
+  arbusto: WebGLTexture;
+  cesped: WebGLTexture;
+  cielo: WebGLTexture;
+  caucho: WebGLTexture;
+  emojis: WebGLTexture[]; // 0 = regular, 1 = top, 2 = target
+  circulo: WebGLTexture;
+}
+
+// Tres árboles n-arios: el mundo opaco, los arbustos transparentes y la interfaz.
+interface Escena {
+  recursos: Recursos;
+  raiz: Nodo;
+  canon: Nodo;
+  transp: Nodo;
+  ui: Nodo;
+  vista: mat4;
+}
 
 // Step 1. Get the WebGL2 context.
 function getContext(canvas: HTMLCanvasElement): WebGL2RenderingContext {
@@ -42,6 +130,7 @@ function getContext(canvas: HTMLCanvasElement): WebGL2RenderingContext {
 
 // Step 2. Shaders and program: FF creates and owns them.
 // Step 3. Vertex specification: copy the vertex and index data to the GPU.
+// Each vertex is x, y, z, nx, ny, nz, s, t. The pair (s, t) is the texture coordinate.
 function createVertexBuffer(gl: WebGL2RenderingContext, data: Float32Array): WebGLBuffer {
   const buffer = gl.createBuffer()!;
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -57,7 +146,7 @@ function createIndexBuffer(gl: WebGL2RenderingContext, data: Uint16Array): WebGL
 }
 
 // Step 4. Describe how the vertex data is laid out, using FF's attribute slots.
-// No ATTRIB.COLOR: lit colors come from the material.
+// No ATTRIB.COLOR: lit colors come from the material, unlit colors from ff.setColor.
 function createVAO(gl: WebGL2RenderingContext, vertices: WebGLBuffer, indices: WebGLBuffer): WebGLVertexArrayObject {
   const vao = gl.createVertexArray()!;
   gl.bindVertexArray(vao);
@@ -66,352 +155,537 @@ function createVAO(gl: WebGL2RenderingContext, vertices: WebGLBuffer, indices: W
   gl.vertexAttribPointer(ATTRIB.POSITION, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
   gl.enableVertexAttribArray(ATTRIB.NORMAL);
   gl.vertexAttribPointer(ATTRIB.NORMAL, 3, gl.FLOAT, false, STRIDE_BYTES, NORMAL_OFFSET_BYTES);
+  gl.enableVertexAttribArray(ATTRIB.UV);
+  gl.vertexAttribPointer(ATTRIB.UV, 2, gl.FLOAT, false, STRIDE_BYTES, UV_OFFSET_BYTES);
   // The VAO remembers the ELEMENT_ARRAY_BUFFER bound while it is bound.
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
   gl.bindVertexArray(null);
   return vao;
 }
 
-// Step 5. Pipeline state: canvas size, viewport, clear color, depth test, face culling.
+function createMalla(gl: WebGL2RenderingContext, vertices: Float32Array, indices: Uint16Array): Malla {
+  const vao = createVAO(gl, createVertexBuffer(gl, vertices), createIndexBuffer(gl, indices));
+  return { vao, n: indices.length };
+}
+
+// Step 5. Texture: load the image, then copy it to the GPU on FF's texture unit.
+// wrap: REPEAT tiles the image when s or t go beyond [0, 1]; CLAMP_TO_EDGE uses the nearest edge texel.
+async function createTexture(gl: WebGL2RenderingContext, url: string, filter: number, wrap: number): Promise<WebGLTexture> {
+  const image = new Image();
+  image.src = url;
+  await image.decode(); // wait until the image is fully loaded
+
+  gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNIT); // FF samples this unit
+  const texture = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  // Image rows start at the top, but t = 0 is the bottom in GL. Flip the rows while uploading.
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+  // The default MIN_FILTER needs mipmaps. Without them the texture samples as black, so set it.
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  return texture;
+}
+
+function createCanvasTexture(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement): WebGLTexture {
+  gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNIT);
+  const texture = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return texture;
+}
+
+function crearTexturaEmoji(gl: WebGL2RenderingContext, emoji: string): WebGLTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.font = '96px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(emoji, 64, 70);
+  return createCanvasTexture(gl, c);
+}
+
+function crearTexturaCirculo(gl: WebGL2RenderingContext): WebGLTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.beginPath();
+  ctx.arc(64, 64, 60, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  return createCanvasTexture(gl, c);
+}
+
+// Step 6. Pipeline state: canvas size, viewport, clear color, depth test, face culling, blending.
 function setupState(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement): void {
   canvas.width = CANVAS_WIDTH;
   canvas.height = CANVAS_HEIGHT;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(...CLEAR_COLOR);
-  gl.enable(gl.DEPTH_TEST); // new vs. the triangle: nearer faces must hide farther ones
+  gl.enable(gl.DEPTH_TEST); // nearer faces must hide farther ones
   gl.enable(gl.CULL_FACE); // skip back faces; front faces are counter-clockwise (the default)
+  // Blending is pipeline state, so the app sets it. Result = src * alpha + dst * (1 - alpha).
+  // Opaque draws have alpha 1: unchanged.
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 }
 
-// Step 6. Scene: lighting, one directional light, camera.
+// Step 7. Scene: lighting, one directional light, texturing. The camera is set every frame in render.
+const proyeccion = mat4.perspective(mat4.create(), Math.PI / 4, CANVAS_WIDTH / CANVAS_HEIGHT, 0.05, 100);
+// Cámara ortográfica de la interfaz: el rectángulo (0, 0) a (16, 9), con Y hacia arriba.
+const proyeccionUI = mat4.ortho(mat4.create(), 0, UI_ANCHO, 0, UI_ALTO, -1, 1);
+const vistaUI = mat4.create(); // identidad
+
 function setupScene(ff: FF): void {
   ff.enable(LIGHTING);
   ff.setGlobalAmbient([0.2, 0.2, 0.2, 1]); // the FF default, set explicitly to make it visible
 
-  // The light TRAVELS in direction (-1, -1, -0.5): down, left, slightly away from the camera.
-  // FF's position (w = 0) points TOWARD the light, so the sign flips: (1, 1, 0.5, 0).
-  // Passing the travel direction instead lights the faces that point away from the light.
+  // The light TRAVELS in direction (-1, -1, -0.5). FF's position (w = 0) points TOWARD the light, so (1, 1, 0.5, 0).
   ff.setLight(0, { position: [1, 1, 0.5, 0], diffuse: [1, 1, 1, 1] });
   ff.enableLight(0);
 
-  const view = mat4.lookAt(mat4.create(), [0, 1.2, 3.5], [0, 0, 0], [0, 1, 0]);
-  ff.setViewMatrix(view);
-  // Aspect = width / height of the drawing buffer (16:9). A wrong aspect stretches the cube.
-  const projection = mat4.perspective(mat4.create(), Math.PI / 4, CANVAS_WIDTH / CANVAS_HEIGHT, 0.1, 100);
-  ff.setProjectionMatrix(projection);
+  ff.enable(TEXTURE_2D); // FF samples the texture bound to TEXTURE_UNIT
 }
 
 // ---------------------------------------------------------------------------
 // Game loop. Every frame does three separate phases:
-//   1. update(dt): advance the simulation by the elapsed time dt.
-//   2. render: draw the current state.
+//   1. processInput: read what the user did.
+//   2. update(dt): advance the simulation by the elapsed time dt.
+//   3. render: draw the current state.
 // Keep the phases apart: render never changes the state, and update never calls WebGL.
 // ---------------------------------------------------------------------------
 
+// Nivel 1: las paredes del laberinto se cargan como obstáculos antes de crear nada que los use.
+OBSTACULOS.push(...generarParedes(PAREDES, ALTO_PAREDES, GROSOR_PAREDES));
+
 // Game state: everything the simulation needs, nothing about WebGL.
 const state: State = {
-  cuboX: 0,
-  colorIndex: 0,
+  tanqueX: TANQUE_INICIO_X,
+  tanqueZ: TANQUE_INICIO_Z,
+  rumbo: TANQUE_RUMBO_INICIO,
+  anguloTorreta: 0,
   anguloCanon: 45,
-  targets: generarTargets(3),
+  giroRuedaIzq: 0,
+  giroRuedaDer: 0,
+  colorIndex: 0,
+  camara: CAMARA_TERCERA,
+  targets: generarTargets(TARGETS), // los blancos vienen del nivel, ya no son aleatorios
   poder: 0,
-  particulas: [] as Particula[],
+  puntaje: 0,
   bala: {
     activo: false,
     posicion: [0, 0, 0] as [number, number, number],
     velocidad: [0, 0, 0] as [number, number, number],
   },
-  isRewinding: false,
-  rewindProgreso: 0,
-  rewindInicioX: 0,
-  rewindInicioAngulo: 45,
-  rewindInicioBala: [0, 0, 0],
-  rewindBalaActivo: false,
-  targetHistory: []
+  ojo: [0, 0, 0],
+  rozando: false,
 };
 
 // Input: the keydown listener only records presses. processInput handles them later, once per frame.
-
-let leftPressed = false;
-let rightPressed = false;
-let upPressed = false;
-let downPressed = false;
+const mantenidas = new Set<string>(); // teclas que están abajo ahora (W, S, A, D, flechas)
+const pulsadas = new Set<string>();   // teclas que se pulsaron desde el último frame (una vez cada una)
 
 function setupInput(): void {
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') e.preventDefault(); // stops the page from scrolling
-    if (e.code === 'ArrowLeft') leftPressed = true;
-    if (e.code === 'ArrowRight') rightPressed = true;
-    if (e.code === 'ArrowUp') upPressed = true;
-    if (e.code === 'ArrowDown') downPressed = true;
-    if (e.code === 'Digit1') state.poder = 0; // Potencia Suave (2.8)
-    if (e.code === 'Digit2') state.poder = 1; // Potencia Media (3.6)
-    if (e.code === 'Digit3') state.poder = 2; // Potencia Fuerte (4.5)
-    if (e.code === 'KeyF') state.poder = (state.poder + 1) % 3;
-    if (e.code === 'Space') {
-      // Reconstruir la matriz del cilindro en el instante exacto del input
-      const modelCilindro = mat4.create();
-      mat4.translate(modelCilindro, modelCilindro, [state.cuboX, 0, 0]);
-      mat4.translate(modelCilindro, modelCilindro, [0, 0.61, 2.5]);
-      mat4.translate(modelCilindro, modelCilindro, [0, 0.025, 0]);
-
-      const anguloInclinacionRad = ((90 - state.anguloCanon) * Math.PI) / 180;
-      mat4.rotateX(modelCilindro, modelCilindro, -anguloInclinacionRad);
-
-      disparar(modelCilindro, 0.165, state);
-    }
-    if (e.code === 'KeyR' && !state.isRewinding) {
-      state.isRewinding = true;
-      state.rewindProgreso = 0;
-      
-      // Reseteamos el nivel de poder a 0
-      state.poder = 0;
-
-      // Guardar estado actual
-      state.rewindInicioX = state.cuboX;
-      state.rewindInicioAngulo = state.anguloCanon;
-      
-      // Capturamos la bala en el aire
-      state.rewindBalaActivo = state.bala.activo;
-      if (state.bala.activo) {
-        state.rewindInicioBala = [...state.bala.posicion];
-        state.bala.velocidad = [0, 0, 0];
-      }
-      // Limpiar explosiones actuales para limpiar la pantalla
-      state.particulas = []; 
-    }
+    iniciarAudio();
+    // Evita que la página haga scroll con espacio y flechas
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (!e.repeat) pulsadas.add(e.code); // holding a key counts as one press
+    mantenidas.add(e.code);
   });
-  
-  window.addEventListener('keyup', (e) => {
-    if (e.code === 'ArrowLeft') leftPressed = false;
-    if (e.code === 'ArrowRight') rightPressed = false;
-    if (e.code === 'ArrowUp') upPressed = false;
-    if (e.code === 'ArrowDown') downPressed = false;
-  });
+  window.addEventListener('keyup', (e) => mantenidas.delete(e.code));
+  window.addEventListener('blur', () => mantenidas.clear()); // evita teclas "pegadas" al cambiar de ventana
 }
 
+// Loop phase 1. Acciones de una sola vez: C cámara, V color, R reinicio, 1/2/3/F potencia, Espacio disparo.
+function processInput(esc: Escena): void {
+  if (pulsadas.has('KeyV')) state.colorIndex = (state.colorIndex + 1) % COLORES_TANQUE.length;
+  if (pulsadas.has('KeyC')) { state.camara = (state.camara + 1) % CANTIDAD_CAMARAS; sonidoZoom(); }
+  if (pulsadas.has('Digit1')) { state.poder = 0; sonidoLaser(); }
+  if (pulsadas.has('Digit2')) { state.poder = 1; sonidoLaser(); }
+  if (pulsadas.has('Digit3')) { state.poder = 2; sonidoLaser(); }
+  if (pulsadas.has('KeyF')) { state.poder = (state.poder + 1) % 3; sonidoLaser(); }
 
-// Loop phase
-function update(dt: number): void {
-  if (state.isRewinding) {
-    const REWIND_SPEED = 1.0; // Velocidad del efecto (1.0 = toma 2 segundos total)
-    state.rewindProgreso += dt * REWIND_SPEED;
-
-    // FASE 1: Devolver Tanque, Cañón y Bala (Progresión de 0.0 a 1.0)
-    if (state.rewindProgreso <= 1.0) {
-      const t = state.rewindProgreso;
-      
-      // Lerp Tanque
-      state.cuboX = state.rewindInicioX + (0 - state.rewindInicioX) * t;
-      
-      // Lerp Cañón
-      state.anguloCanon = state.rewindInicioAngulo + (45 - state.rewindInicioAngulo) * t;
-      
-      // Lerp Bala hacia el origen aproximado del cañón
-      // SOLO devolvemos la bala lentamente si estaba volando
-      if (state.rewindBalaActivo) {
-        const destinoBalaX = state.cuboX;
-        const destinoBalaY = 0.63 + 0.15; // Altura aproximada
-        const destinoBalaZ = 2.3;
-        
-        state.bala.posicion[0] = state.rewindInicioBala[0] + (destinoBalaX - state.rewindInicioBala[0]) * t;
-        state.bala.posicion[1] = state.rewindInicioBala[1] + (destinoBalaY - state.rewindInicioBala[1]) * t;
-        state.bala.posicion[2] = state.rewindInicioBala[2] + (destinoBalaZ - state.rewindInicioBala[2]) * t;
-      }
-    } 
-    // FASE 2: Reactivar Targets en orden inverso (Progresión de 1.0 a 2.0)
-    else if (state.rewindProgreso <= 2.0) {
-      state.bala.activo = false; // Ocultar bala ya acoplada
-      
-      // Mapear el tiempo restante (0 a 1) contra la cantidad de targets destruidos
-      const targetT = state.rewindProgreso - 1.0; 
-      const umbral = 1.0 / (state.targetHistory.length + 1);
-
-      // Si el tiempo superó el umbral correspondiente a un target, lo extraemos y lo reactivamos
-      if (state.targetHistory.length > 0 && targetT > umbral) {
-        const targetRevivido = state.targetHistory.pop(); // Extrae el ÚLTIMO destruido (orden inverso)
-        
-        // Buscar este target original en el estado global para encenderlo
-        const index = state.targets.findIndex(t => 
-          t.posicion[0] === targetRevivido?.posicion[0] && 
-          t.posicion[1] === targetRevivido?.posicion[1] &&
-          t.posicion[2] === targetRevivido?.posicion[2]
-        );
-        
-        if (index !== -1) {
-          state.targets[index].activo = true;
-        }
-      }
-    } 
-    // FIN DEL REWIND
-    else {
-      state.isRewinding = false;
-      state.rewindProgreso = 0;
-      // Por seguridad, vaciamos el historial y aseguramos que el tanque esté 100% centrado
-      state.targetHistory = [];
-      state.cuboX = 0;
-      state.anguloCanon = 45;
-    }
-    
-    return; // Evita ejecutar las físicas normales mientras rebobina
+  if (pulsadas.has('KeyR')) {
+    reiniciar(state);
+  } else if (pulsadas.has('Space')) {
+    const habiaBala = state.bala.activo;
+    disparar(esc.canon.mundo, CANON_ALTURA + 0.015, state);
+    if (!habiaBala && state.bala.activo) sonidoDisparo(); // solo suena si realmente salió una bala
   }
+  pulsadas.clear();
+}
 
-  // Comportamiento normal del juego si NO está rebobinando
-  //if (state.rotating) state.angle += ROTATION_SPEED * dt; // paused: the angle keeps its value
-  if (leftPressed && state.cuboX > -0.65) state.cuboX -= CUBE_SPEED * dt;
-  if (rightPressed && state.cuboX < 0.65) state.cuboX += CUBE_SPEED * dt;
-  if (upPressed && state.anguloCanon - CYLINDER_SPEED * dt > 5) state.anguloCanon -= CYLINDER_SPEED * dt;
-  if (downPressed && state.anguloCanon + CYLINDER_SPEED * dt < 90) state.anguloCanon += CYLINDER_SPEED * dt;
-  
+// Loop phase 2.
+function update(dt: number, esc: Escena): void {
+  const avance = (mantenidas.has('KeyW') ? 1 : 0) - (mantenidas.has('KeyS') ? 1 : 0);
+  const giro = (mantenidas.has('KeyA') ? 1 : 0) - (mantenidas.has('KeyD') ? 1 : 0);
+  moverTanque(dt, avance, giro, state);
+
+  if (mantenidas.has('ArrowLeft')) state.anguloTorreta += VEL_TORRETA * dt;
+  if (mantenidas.has('ArrowRight')) state.anguloTorreta -= VEL_TORRETA * dt;
+  if (mantenidas.has('ArrowUp') && state.anguloCanon - CYLINDER_SPEED * dt > 5) state.anguloCanon -= CYLINDER_SPEED * dt;
+  if (mantenidas.has('ArrowDown') && state.anguloCanon + CYLINDER_SPEED * dt < 90) state.anguloCanon += CYLINDER_SPEED * dt;
+
+  // Explosión: el puntaje solo sube cuando la bala destruye un target
+  const puntajeAntes = state.puntaje;
   actualizarFisica(dt, state);
-  actualizarParticulas(dt, state);
+  if (state.puntaje > puntajeAntes) sonidoExplosion();
+
+  // Sonidos continuos del tanque
+  const enMovimiento = avance !== 0 || giro !== 0;
+  sonidoRodaje(enMovimiento);
+  sonidoChoque(enMovimiento && state.rozando);
+
+  revisarAvistamientos();
+  actualizarEscena(esc);
 }
 
-// Loop phase. Draw the current state. render reads the state and never changes it.
-// setMaterial runs every frame, so FF re-uploads the material each frame. That costs a few
-// uniforms and keeps render simple.
-const model = mat4.create();
+// Un target es visible si está cerca y no hay ningún muro entre él y el tanque.
+const DISTANCIA_AVISTAMIENTO = 3; // en unidades del mundo: ajústala
+const avistados: boolean[] = [];
+
+function revisarAvistamientos(): void {
+  state.targets.forEach((t, i) => {
+    const visible =
+      t.activo &&
+      Math.hypot(t.posicion[0] - state.tanqueX, t.posicion[2] - state.tanqueZ) < DISTANCIA_AVISTAMIENTO &&
+      hayLineaDeVista(state.tanqueX, state.tanqueZ, t.posicion[0], t.posicion[2]);
+    if (visible && !avistados[i] && state.camara !== CAMARA_CENITAL) sonidoAlerta();
+    avistados[i] = visible;
+  });
+}
+
+// Recalcula las matrices de los tres árboles a partir del estado. No toca WebGL.
+function actualizarEscena(esc: Escena): void {
+  actualizarArbol(esc.raiz, state);                 // 1. tanque, cajas, targets: sus matrices de mundo
+  calcularCamara(state, esc.canon.mundo, esc.vista); // 2. la cámara depende de la pose del cañón
+  actualizarArbol(esc.transp, state);               // 3. los billboards dependen del ojo
+  // Transparentes: de atrás hacia adelante (el más lejano primero), para que se mezclen bien
+  esc.transp.hijos.sort((a, b) => (b.orden ?? 0) - (a.orden ?? 0));
+  actualizarArbol(esc.ui, state);
+}
+
+// ---------------------------------------------------------------------------
+// Dibujo
+// ---------------------------------------------------------------------------
 const normalMatrix = mat3.create();
+const texMatrix = mat3.create();
+const modeloSky = mat4.create();
 
-function render(gl: WebGL2RenderingContext, ff: FF, vaoPlano: WebGLVertexArrayObject, vaoCubo: WebGLVertexArrayObject, vaoBarra: WebGLVertexArrayObject, vaoEsfera: WebGLVertexArrayObject,
-  cantIndicesEsfera: number, vaoCilindro: WebGLVertexArrayObject, cantIndicesCilindro: number): void {
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  // Draw plano
-  mat4.identity(model);
-  ff.setModelMatrix(model);
-  // FF needs the normal matrix for lit normals: setModelMatrix does not update it.
-  ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, model));
-  ff.setMaterial({ambient: COLORS[0], diffuse: COLORS[0]})
-  gl.bindVertexArray(vaoPlano);
-  ff.drawElements(gl.TRIANGLES, INDICES.length, gl.UNSIGNED_SHORT, 0);
-  // Draw cubo
-  mat4.identity(model);
-  mat4.fromTranslation(model, [state.cuboX, 0, 0]); // Matriz de traslación  
-  ff.setModelMatrix(model);
-  ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, model));
-  ff.setMaterial({ambient: COLORS[1], diffuse: COLORS[1]})
-  gl.bindVertexArray(vaoCubo);
-  ff.drawElements(gl.TRIANGLES, INDICES.length, gl.UNSIGNED_SHORT, 0);
-  // Draw barras
-  for (let i = 0; i < 3; i++) {
-    const modelBarra = mat4.create();
-    // Posición: X sigue al cubo, Y sube con cada iteración, Z está apenas frente a la cara (2.601)
-    const yPos = 0.52 + (i * 0.03); 
-    mat4.translate(modelBarra, modelBarra, [state.cuboX, yPos, 2.601]);
-    
-    ff.setModelMatrix(modelBarra);
-    ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, modelBarra));
-    // Color: Se ilumina si el nivel de potencia actual es mayor o igual al índice de esta barra
-    const color = (i <= state.poder) ? COLORS[4] : COLORS[5];
-    ff.setMaterial({ ambient: color, diffuse: color });
-    gl.bindVertexArray(vaoBarra);
-    ff.drawElements(gl.TRIANGLES, BARRA_INDICES.length, gl.UNSIGNED_SHORT, 0);
-  }
-  // Draw esfera
-  mat4.translate(model, model, [0, 0.61, 2.5]);
-  ff.setModelMatrix(model);
-  ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, model));
-  ff.setMaterial({ambient: [0.8, 0.8, 0.8], diffuse: COLORS[1]}); //Subimos ambiente para bajarle a las sombras
-  gl.bindVertexArray(vaoEsfera);
-  ff.drawElements(gl.TRIANGLES, cantIndicesEsfera, gl.UNSIGNED_SHORT, 0);
-  // Draw cilindro
-  const angleRad = -((90 - state.anguloCanon) * Math.PI) / 180;
-  mat4.translate(model, model, [0, 0.025, 0]);
-  mat4.rotateX(model, model, angleRad);
-  ff.setModelMatrix(model);
-  ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, model));
-  ff.setMaterial({ ambient: [0.8, 0.8, 0.8], diffuse: COLORS[1] });
-  gl.bindVertexArray(vaoCilindro);
-  ff.drawElements(gl.TRIANGLES, cantIndicesCilindro, gl.UNSIGNED_SHORT, 0);
-
-  // Draw bala
-  const modelBala = mat4.create();
-
-  if (state.bala.activo) {
-    // Bala en vuelo: usa sus coordenadas globales absolutas
-    mat4.fromTranslation(modelBala, state.bala.posicion);
-    mat4.scale(modelBala, modelBala, [0.4, 0.4, 0.4]);
+// Si hay textura, la enlaza y activa el texturizado; si no, lo apaga. rep repite la textura (matriz de textura).
+function usarTextura(gl: WebGL2RenderingContext, ff: FF, textura: WebGLTexture | null, rep: readonly [number, number]): void {
+  if (textura) {
+    gl.bindTexture(gl.TEXTURE_2D, textura); // acts on the active unit, still TEXTURE_UNIT
+    ff.enable(TEXTURE_2D);
   } else {
-    // Bala acoplada: hereda la matriz del modelo actual (que viene del cilindro)
-    mat4.copy(modelBala, model);
-    mat4.translate(modelBala, modelBala, [0, 0.15 + 0.015, 0]);
-    mat4.scale(modelBala, modelBala, [0.4, 0.4, 0.4]);
+    ff.disable(TEXTURE_2D);
   }
-
-  ff.setModelMatrix(modelBala);
-  ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, modelBala));
-  ff.setMaterial({ ambient: COLORS[3], diffuse: COLORS[3] });
-  gl.bindVertexArray(vaoEsfera);
-  ff.drawElements(gl.TRIANGLES, cantIndicesEsfera, gl.UNSIGNED_SHORT, 0);
-
-  // Targets
-  const modelTarget = mat4.create();
-  for (const target of state.targets) {
-    if (!target.activo) continue;
-
-    // Colocamos cada target en su posición absoluta del mundo
-    mat4.fromTranslation(modelTarget, target.posicion);
-
-    ff.setModelMatrix(modelTarget);
-    ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, modelTarget));
-    ff.setMaterial({ ambient: COLORS[2], diffuse: COLORS[2] });
-
-    gl.bindVertexArray(vaoEsfera);
-    ff.drawElements(gl.TRIANGLES, cantIndicesEsfera, gl.UNSIGNED_SHORT, 0);
-  }
-  // Explosion
-  for (const p of state.particulas) {
-    const modelParticula = mat4.create();
-    mat4.fromTranslation(modelParticula, p.posicion);
-
-    // Escalar: Comienzan en 0.15 y se reducen a 0 a medida que mueren
-    const scale = 0.15 * (p.vida / p.maxVida);
-    mat4.scale(modelParticula, modelParticula, [scale, scale, scale]);
-
-    ff.setModelMatrix(modelParticula);
-    ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, modelParticula));
-    
-    ff.setMaterial({ ambient: [1.0, 0.5, 0.0, 1.0], diffuse: [1.0, 0.5, 0.0, 1.0] });
-
-    gl.bindVertexArray(vaoCubo); // Usamos Cubo porque parecen pedazos rotos
-    ff.drawElements(gl.TRIANGLES, INDICES.length, gl.UNSIGNED_SHORT, 0);
-  }
+  ff.setTextureMatrix(mat3.fromScaling(texMatrix, rep));
 }
 
-function run(canvas: HTMLCanvasElement): void {
+function dibujarMalla(gl: WebGL2RenderingContext, ff: FF, malla: Malla): void {
+  gl.bindVertexArray(malla.vao);
+  ff.drawElements(gl.TRIANGLES, malla.n, gl.UNSIGNED_SHORT, 0);
+}
+
+// Dibujo con iluminación: el color sale del material (tinte) multiplicado por la textura, si hay.
+function dibujarIluminado(
+  gl: WebGL2RenderingContext, ff: FF, malla: Malla, mundo: mat4, tinte: Color,
+  textura: WebGLTexture | null = null, rep: readonly [number, number] = [1, 1], emisivo: Color = [0, 0, 0, 1],
+): void {
+  ff.setMaterial({ ambient: tinte, diffuse: tinte, emissive: emisivo });
+  usarTextura(gl, ff, textura, rep);
+  ff.setModelMatrix(mundo);
+  // FF needs the normal matrix for lit normals: setModelMatrix does not update it.
+  ff.setNormalMatrix(mat3.normalFromMat4(normalMatrix, mundo));
+  dibujarMalla(gl, ff, malla);
+}
+
+// Dibujo sin iluminación (cielo e interfaz): el color es ff.setColor multiplicado por la textura.
+function dibujarSinLuz(gl: WebGL2RenderingContext, ff: FF, malla: Malla, mundo: mat4, tinte: Color, textura: WebGLTexture): void {
+  ff.setColor(tinte);
+  usarTextura(gl, ff, textura, [1, 1]);
+  ff.setModelMatrix(mundo);
+  dibujarMalla(gl, ff, malla);
+}
+
+// Recorre un árbol y dibuja cada nodo con la matriz de mundo que calculó actualizarArbol.
+function dibujarArbol(nodo: Nodo): void {
+  if (nodo.visible && !nodo.visible()) return; // un nodo oculto oculta también a sus hijos
+  nodo.dibujar?.(nodo.mundo);
+  for (const hijo of nodo.hijos) dibujarArbol(hijo);
+}
+
+// Árbol del mundo. Jerarquía del tanque:
+//   tanque (posición * rumbo)
+//    ├─ chasis
+//    ├─ 6 ruedas (cada una: posición * giro del lado * eje)
+//    └─ torreta (altura * giro)
+//        └─ cañón (pivote * elevación)
+//            └─ bala acoplada
+// Cada hijo hereda la matriz del padre: al mover el tanque, todo se mueve; al girar la torreta, el cañón gira con ella.
+function crearEscena(gl: WebGL2RenderingContext, ff: FF, r: Recursos): Escena {
+  const colorTanque = (): Color => COLORES_TANQUE[state.colorIndex];
+
+  const suelo = nuevoNodo({
+    dibujar: (m) => dibujarIluminado(gl, ff, r.plano, m, [1, 1, 1, 1], r.cesped),
+  });
+
+  // Cajas (madera) y muros (camo): un cubo unitario escalado a su tamaño
+  const obstaculos = OBSTACULOS.map((o) => {
+    const [sx, sy, sz] = o.tamano;
+    const esMuro = o.tipo === 'muro';
+    // En un muro largo la textura se repite a lo largo para no estirarse
+    const rep: [number, number] = esMuro ? [Math.max(sx, sz) / sy, 1] : [1, 1];
+    return nuevoNodo({
+      actualizar: (l) => {
+        mat4.translate(l, l, [o.x, 0.5 + sy / 2, o.z]);
+        mat4.scale(l, l, [sx, sy, sz]);
+      },
+      dibujar: (m) => dibujarIluminado(gl, ff, r.caja, m,
+        esMuro ? [0.75, 0.75, 0.75, 1] : [1, 0.85, 0.6, 1], esMuro ? r.metal : r.madera, rep),
+    });
+  });
+
+  const objetivos = state.targets.map((t) => nuevoNodo({
+    visible: () => t.activo,
+    actualizar: (l) => mat4.translate(l, l, t.posicion),
+    dibujar: (m) => dibujarIluminado(gl, ff, r.esfera, m, COLORS[2]),
+  }));
+
+  // --- Tanque ---
+  const chasis = nuevoNodo({
+    actualizar: (l) => {
+      mat4.translate(l, l, [0, CHASIS_Y, 0]);
+      mat4.scale(l, l, CHASIS_TAMANO);
+    },
+    dibujar: (m) => dibujarIluminado(gl, ff, r.caja, m, colorTanque(), r.camo),
+  });
+
+  // 3 ruedas por lado. Izquierda = -X, derecha = +X. Cada lado gira con su propio ángulo.
+  const ruedas = [-1, 1].flatMap((lado) => RUEDAS_Z.map((z) => nuevoNodo({
+    actualizar: (l, s) => {
+      mat4.translate(l, l, [lado * RUEDA_VIA, RUEDA_RADIO, z]);
+      mat4.rotateX(l, l, lado < 0 ? s.giroRuedaIzq : s.giroRuedaDer); // giro de rodadura
+      mat4.rotateZ(l, l, Math.PI / 2);                                // el cilindro (eje Y) pasa a tener eje X
+      mat4.translate(l, l, [0, -RUEDA_ANCHO / 2, 0]);                  // centrado sobre su eje
+    },
+    dibujar: (m) => dibujarIluminado(gl, ff, r.rueda, m, [1, 1, 1, 1], r.caucho),
+  })));
+
+  const balaAcoplada = nuevoNodo({
+    visible: () => !state.bala.activo,
+    actualizar: (l) => {
+      mat4.translate(l, l, [0, CANON_ALTURA + 0.015, 0]);
+      mat4.scale(l, l, [0.4, 0.4, 0.4]);
+    },
+    dibujar: (m) => dibujarIluminado(gl, ff, r.esfera, m, COLORS[3]),
+  });
+
+  const canon = nuevoNodo({
+    actualizar: (l, s) => {
+      mat4.translate(l, l, [0, CANON_Y, 0]);
+      mat4.rotateX(l, l, -((90 - s.anguloCanon) * Math.PI) / 180);
+    },
+    dibujar: (m) => dibujarIluminado(gl, ff, r.canon, m, colorTanque(), r.camo),
+  }, [balaAcoplada]);
+
+  const torreta = nuevoNodo({
+    actualizar: (l, s) => {
+      mat4.translate(l, l, [0, TORRETA_Y, 0]);
+      mat4.rotateY(l, l, s.anguloTorreta);
+    },
+    dibujar: (m) => dibujarIluminado(gl, ff, r.esfera, m, colorTanque(), r.camo),
+  }, [canon]);
+
+  const tanque = nuevoNodo({
+    actualizar: (l, s) => {
+      mat4.translate(l, l, [s.tanqueX, 0.5, s.tanqueZ]);
+      mat4.rotateY(l, l, s.rumbo);
+    },
+  }, [chasis, ...ruedas, torreta]);
+
+  // La bala en vuelo usa coordenadas absolutas del mundo, así que cuelga directo de la raíz
+  const balaVuelo = nuevoNodo({
+    visible: () => state.bala.activo,
+    actualizar: (l, s) => {
+      mat4.translate(l, l, s.bala.posicion);
+      mat4.scale(l, l, [0.4, 0.4, 0.4]);
+    },
+    dibujar: (m) => dibujarIluminado(gl, ff, r.esfera, m, COLORS[3]),
+  });
+
+  const raiz = nuevoNodo({}, [suelo, ...obstaculos, ...objetivos, tanque, balaVuelo]);
+
+  // --- Arbustos y grama: billboards cilíndricos (sólo giran alrededor de Y para mirar al ojo) ---
+  // La grama son los mismos arbustos pero diminutos y con brillo variable.
+  const crearBillboard = (a: Arbusto): Nodo => {
+    const n: Nodo = nuevoNodo({
+      actualizar: (l, s) => {
+        const dx = s.ojo[0] - a.x;
+        const dz = s.ojo[2] - a.z;
+        n.orden = dx * dx + dz * dz;
+        mat4.translate(l, l, [a.x, 0.5 + a.alto / 2, a.z]); // apoyado sobre el suelo
+        mat4.rotateY(l, l, Math.atan2(dx, dz));              // el frente (+Z) del quad apunta al ojo
+        mat4.scale(l, l, [a.alto * BUSH_ASPECT, a.alto, 1]);
+      },
+      // Emisivo: la textura muestra sus propios colores sin importar la luz.
+      // Con tono, el brillo se controla sólo con el emisivo (el material queda en negro).
+      dibujar: (m) => {
+        const t = a.tono;
+        if (t === undefined) dibujarIluminado(gl, ff, r.quad, m, [1, 1, 1, 1], r.arbusto, [1, 1], [1, 1, 1, 1]);
+        else dibujarIluminado(gl, ff, r.quad, m, [0, 0, 0, 1], r.arbusto, [1, 1], [t, t, t, 1]);
+      },
+    });
+    return n;
+  };
+  const arbustos = [...ARBUSTOS, ...generarGrama(CANTIDAD_GRAMA)].map(crearBillboard);
+  const transp = nuevoNodo({}, arbustos);
+
+  return { recursos: r, raiz, canon, transp, ui: crearInterfaz(gl, ff, r), vista: mat4.create() };
+}
+
+// Árbol de la interfaz (cámara ortográfica de 16 x 9).
+// raíz
+// ├─ panel cámara (arriba izquierda): fondo, 3 emojis, 3 barras
+// ├─ panel puntaje (arriba centro): fondo, un círculo por target
+// ├─ panel fuerza (arriba derecha): fondo, 3 barras
+// └─ mira (centro, sólo en primera persona): 2 barras
+function crearInterfaz(gl: WebGL2RenderingContext, ff: FF, r: Recursos): Nodo {
+  const ENCENDIDO: Color = [1.0, 0.9, 0.3, 1];
+  const APAGADO: Color = [0.18, 0.18, 0.18, 1];
+  const GRIS: Color = [0.75, 0.75, 0.75, 1];
+  const ROJO: Color = [1, 0.1, 0.1, 1];
+
+  // Hoja: un quad con su posición y tamaño relativos al padre
+  const rect = (x: number, y: number, w: number, h: number, tinte: () => Color, textura: WebGLTexture): Nodo =>
+    nuevoNodo({
+      actualizar: (l) => {
+        mat4.translate(l, l, [x, y, 0]);
+        mat4.scale(l, l, [w, h, 1]);
+      },
+      dibujar: (m) => dibujarSinLuz(gl, ff, r.quad, m, tinte(), textura),
+    });
+
+  const fondo = (w: number, h: number): Nodo => rect(0, 0, w, h, () => [0.35, 0.3, 0.3, 0.75], r.madera);
+
+  const panel = (x: number, y: number, hijos: Nodo[]): Nodo =>
+    nuevoNodo({ actualizar: (l) => mat4.translate(l, l, [x, y, 0]) }, hijos);
+
+  // Cámara: 3 columnas (emoji arriba, barra abajo). El índice coincide con state.camara:
+  // 0 = tercera persona (regular), 1 = cenital (top), 2 = primera persona (target).
+  const columnasCamara = [0, 1, 2].flatMap((i) => {
+    const x = (i - 1) * 1.1;
+    return [
+      rect(x, 0.25, 0.5, 0.5, () => (state.camara === i ? [1, 1, 1, 1] : [1, 1, 1, 0.35]), r.emojis[i]),
+      rect(x, -0.35, 0.9, 0.2, () => (state.camara === i ? ENCENDIDO : APAGADO), r.camo),
+    ];
+  });
+  const panelCamara = panel(2.0, UI_ALTO - 0.8, [fondo(3.6, 1.4), ...columnasCamara]);
+
+  // Puntaje: un círculo por target, rojo cuando ese target fue destruido
+  const n = state.targets.length;
+  const circulos = state.targets.map((t, i) =>
+    rect((i - (n - 1) / 2) * 0.8, 0, 0.6, 0.6, () => (t.activo ? GRIS : ROJO), r.circulo));
+  const panelPuntaje = panel(UI_ANCHO / 2, UI_ALTO - 0.8, [fondo(n * 0.8 + 0.4, 1.2), ...circulos]);
+
+  // Fuerza: tres barras de altura creciente (sin cambios)
+  const barras = [0, 1, 2].map((i) => {
+    const h = 0.4 + 0.2 * i;
+    return rect((i - 1) * 0.8, -0.45 + h / 2, 0.5, h, () => (i <= state.poder ? COLORS[4] : COLORS[5]), r.camo);
+  });
+  const panelFuerza = panel(UI_ANCHO - 1.8, UI_ALTO - 0.8, [fondo(2.8, 1.2), ...barras]);
+
+  // Mira (sin cambios)
+  const mira = nuevoNodo({
+    visible: () => state.camara === CAMARA_PRIMERA,
+    actualizar: (l) => mat4.translate(l, l, [UI_ANCHO / 2, UI_ALTO / 2, 0]),
+  }, [
+    rect(0, 0, 0.5, 0.06, () => [1, 1, 1, 1], r.camo),
+    rect(0, 0, 0.06, 0.5, () => [1, 1, 1, 1], r.camo),
+  ]);
+
+  return nuevoNodo({}, [panelCamara, panelPuntaje, panelFuerza, mira]);
+}
+
+// Loop phase 3. Draw the current state. render reads the state and never changes it.
+function render(gl: WebGL2RenderingContext, ff: FF, esc: Escena): void {
+  const r = esc.recursos;
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  // Cámara de la escena 3D
+  ff.setProjectionMatrix(proyeccion);
+  ff.setViewMatrix(esc.vista);
+
+  // 1. Skybox: un cubo grande centrado en el ojo, sin luz, sin escribir profundidad.
+  //    Se ve desde adentro, así que se descartan las caras frontales en lugar de las traseras.
+  ff.disable(LIGHTING);
+  gl.depthMask(false);
+  gl.cullFace(gl.FRONT);
+  mat4.fromTranslation(modeloSky, state.ojo);
+  mat4.scale(modeloSky, modeloSky, [TAMANO_SKYBOX, TAMANO_SKYBOX, TAMANO_SKYBOX]);
+  dibujarSinLuz(gl, ff, r.caja, modeloSky, [1, 1, 1, 1], r.cielo);
+  gl.cullFace(gl.BACK);
+  gl.depthMask(true);
+  ff.enable(LIGHTING);
+
+  // 2. Mundo opaco y luego los arbustos transparentes (ya ordenados de atrás hacia adelante)
+  dibujarArbol(esc.raiz);
+  dibujarArbol(esc.transp);
+
+  // 3. Interfaz: cámara ortográfica encima. No se borra nada, así que la escena 3D se ve detrás.
+  gl.disable(gl.DEPTH_TEST); // se dibuja en orden, sin comparar profundidad
+  ff.disable(LIGHTING);
+  ff.setProjectionMatrix(proyeccionUI);
+  ff.setViewMatrix(vistaUI);
+  dibujarArbol(esc.ui);
+  ff.enable(LIGHTING);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+async function run(canvas: HTMLCanvasElement): Promise<void> {
   const gl = getContext(canvas);
   const ff = createFixedFunction(gl, { debug: true });
-  // VAO 1: Paralelepípedo base
-  const verticesPlano = createVertexBuffer(gl, PLANO_VERTICES);
-  const indicesPlano = createIndexBuffer(gl, INDICES);
-  const vaoPlano = createVAO(gl, verticesPlano, indicesPlano);
-  
-  // VAO 2: Cubo pequeño
-  const verticesCubo = createVertexBuffer(gl, CUBO_VERTICES);
-  const indicesCubo = createIndexBuffer(gl, INDICES); // Reusamos los índices del plano
-  const vaoCubo = createVAO(gl, verticesCubo, indicesCubo);
-  
-  // VAO 3: Esfera
-  const dataEsfera = Esfera(0.06, 16, 16); 
-  const verticesEsfera = createVertexBuffer(gl, dataEsfera.vertices);
-  const indicesEsfera = createIndexBuffer(gl, dataEsfera.indices);
-  const vaoEsfera = createVAO(gl, verticesEsfera, indicesEsfera);
 
-  // VAO 4: Cilindro
-  const dataCilindro = Cilindro(0.02, 0.15, 16); // Radio 0.02, largo 0.15
-  const verticesCilindro = createVertexBuffer(gl, dataCilindro.vertices);
-  const indicesCilindro = createIndexBuffer(gl, dataCilindro.indices);
-  const vaoCilindro = createVAO(gl, verticesCilindro, indicesCilindro);
+  const dEsfera = Esfera(0.06, 16, 16);
+  const dCanon = Cilindro(CANON_RADIO, CANON_ALTURA, 16);
+  const dRueda = Cilindro(RUEDA_RADIO, RUEDA_ANCHO, 16);
 
-  // VAO 5: Indicadores de poder (Cuadrado/Barra)
-  const verticesBarra = createVertexBuffer(gl, BARRA);
-  const indicesBarra = createIndexBuffer(gl, BARRA_INDICES);
-  const vaoBarra = createVAO(gl, verticesBarra, indicesBarra);
+  // The loop starts only after all textures are ready.
+  const recursos: Recursos = {
+    plano: createMalla(gl, PLANO_VERTICES, INDICES),
+    caja: createMalla(gl, CAJA_VERTICES, INDICES),
+    esfera: createMalla(gl, dEsfera.vertices, dEsfera.indices),
+    canon: createMalla(gl, dCanon.vertices, dCanon.indices),
+    rueda: createMalla(gl, dRueda.vertices, dRueda.indices),
+    quad: createMalla(gl, QUAD_VERTICES, QUAD_INDICES),
+    madera: await createTexture(gl, woodUrl, gl.LINEAR, gl.REPEAT),
+    metal: await createTexture(gl, metalUrl, gl.LINEAR, gl.REPEAT),
+    camo: await createTexture(gl, camoUrl, gl.LINEAR, gl.REPEAT),
+    arbusto: await createTexture(gl, bushUrl, gl.NEAREST, gl.CLAMP_TO_EDGE), // pixel art: keep the texels sharp
+    cesped: await createTexture(gl, grassUrl, gl.LINEAR, gl.REPEAT),
+    caucho: await createTexture(gl, rubberUrl, gl.LINEAR, gl.REPEAT),
+    cielo: await createTexture(gl, skyUrl, gl.LINEAR, gl.CLAMP_TO_EDGE), // CLAMP evita costuras en los bordes de cada cara
+    emojis: ['🎥', '🛰️', '🎯'].map((e) => crearTexturaEmoji(gl, e)),
+    circulo: crearTexturaCirculo(gl),
+  };
 
   setupState(gl, canvas);
   setupScene(ff);
   setupInput();
 
-  //state.colorIndex = 2;
+  const esc = crearEscena(gl, ff, recursos);
+  actualizarEscena(esc); // deja listas las matrices antes del primer frame
+
   let last: number | null = null; // set by the first frame, so dt starts at 0
   function frame(now: number): void {
     if (last === null) last = now;
@@ -419,14 +693,15 @@ function run(canvas: HTMLCanvasElement): void {
     const dt = Math.min((now - last) / 1000, MAX_DT);
     last = now;
 
-    update(dt);
-    render(gl, ff, vaoPlano, vaoCubo, vaoBarra, vaoEsfera, dataEsfera.cantidadIndices, vaoCilindro, dataCilindro.cantidadIndices);
+    processInput(esc);
+    update(dt, esc);
+    render(gl, ff, esc);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 }
 
-// Page scaffolding: create the canvas and start the cube.
+// Page scaffolding: create the canvas and start the game.
 const canvas = document.createElement('canvas');
 document.getElementById('stage')!.append(canvas);
-run(canvas);
+run(canvas).catch(console.error);
