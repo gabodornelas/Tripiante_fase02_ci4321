@@ -18,7 +18,7 @@ function crear(url: string, volumen: number, loop = false): HTMLAudioElement {
   return a;
 }
 
-// Volúmenes: ajústalos a tu gusto
+// Volúmenes:
 const musica = crear(musicaUrl, 0.35, true);
 const goteo = crear(goteoUrl, 0.5);
 const rodaje = crear(rodajeUrl, 0.1, true);
