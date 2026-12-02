@@ -3,7 +3,6 @@ import {
   RUEDA_RADIO, RUEDA_VIA, TANQUE_LIMITE, TANQUE_RADIO, VEL_GIRO, VEL_TANQUE, limitar
 } from '../constantes/elementosEscena';
 import type { EstadoBala, State, Obstaculo } from '../tipos';
-import { ALTO_FUEGO, ESPERA_FUEGO, MAX_FUEGOS, SEPARACION_FUEGO, FUEGO_DISTANCIA, FUEGO_FILA, FUEGO_LATERAL } from '../constantes/elementosEscena';
 
 // Física de la bala: movimiento parabólico y colisiones con el suelo, los obstáculos y los blancos.
 export function actualizarFisica(dt: number, state: State): void {
@@ -154,56 +153,4 @@ function salirPorLadoMasCercano(o: Obstaculo, state: State): void {
   else if (menor === der) state.tanqueX = o.x + hx + TANQUE_RADIO;
   else if (menor === atras) state.tanqueZ = o.z - hz - TANQUE_RADIO;
   else state.tanqueZ = o.z + hz + TANQUE_RADIO;
-}
-
-// Logica del fuego que deja la estela----------------------------------------------------------------------------
-
-/** Las 6 llamas: [fila hacia atrás, posición lateral en múltiplos de FUEGO_LATERAL]. */
-const PIRAMIDE: readonly (readonly [number, number])[] = [
-  [0, -1], [0, 0], [0, 1], // fila 0: tres lado a lado
-  [1, -0.5], [1, 0.5],     // fila 1: dos, en los huecos de la fila 0
-  [2, 0],                  // fila 2: la punta
-];
-
-// Dónde estaba el tanque cuando dejó la última pirámide
-let hayUltima = false;
-let ultimaX = 0;
-let ultimaZ = 0;
-
-function agregar(state: State, x: number, z: number): void {
-  if (state.fuegos.length >= MAX_FUEGOS) state.fuegos.shift(); // se apaga la llama más vieja
-  state.fuegos.push({ x, z, alto: ALTO_FUEGO });
-}
-
-/** Se llama una sola vez, al destruir el último blanco. */
-export function encenderVictoria(state: State): void {
-  state.victoria = true;
-  state.tiempoVictoria = 0;
-  hayUltima = false;
-}
-
-/** Cada frame: pasados ESPERA_FUEGO segundos de victoria, deja una pirámide de 6 llamas detrás del tanque. */
-export function dejarFuego(dt: number, state: State): void {
-  if (!state.victoria) return;
-  state.tiempoVictoria += dt;
-  if (state.tiempoVictoria < ESPERA_FUEGO) return;
-
-  // Sólo dejamos una pirámide nueva cuando el tanque se alejó lo suficiente de la anterior
-  if (hayUltima && Math.hypot(state.tanqueX - ultimaX, state.tanqueZ - ultimaZ) < SEPARACION_FUEGO) return;
-  hayUltima = true;
-  ultimaX = state.tanqueX;
-  ultimaZ = state.tanqueZ;
-
-  // Ejes del tanque en el mundo: el frente es (-sin, -cos), así que "atrás" es (sin, cos)
-  // y "derecha" es (cos, -sin).
-  const atrasX = Math.sin(state.rumbo);
-  const atrasZ = Math.cos(state.rumbo);
-  const derX = Math.cos(state.rumbo);
-  const derZ = -Math.sin(state.rumbo);
-
-  for (const [fila, lado] of PIRAMIDE) {
-    const atras = FUEGO_DISTANCIA + fila * FUEGO_FILA;
-    const lateral = lado * FUEGO_LATERAL;
-    agregar(state, state.tanqueX + atrasX * atras + derX * lateral, state.tanqueZ + atrasZ * atras + derZ * lateral);
-  }
 }

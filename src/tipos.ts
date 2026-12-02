@@ -37,12 +37,6 @@ export interface State {
   ojo: [number, number, number];
   /** Verdadero mientras el tanque está empujando contra una caja o un muro. */
   rozando: boolean;
-    /** Verdadero cuando se destruyeron todos los blancos. */
-  victoria: boolean;
-  /** Segundos transcurridos desde la victoria. */
-  tiempoVictoria: number;
-  /** Llamas que hay en el suelo. */
-  fuegos: Arbusto[];
 }
 
 /**

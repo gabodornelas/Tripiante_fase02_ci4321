@@ -2,13 +2,12 @@
 // de Y para mirar siempre al ojo, así parecen volúmenes aunque sean planos.
 import { mat4 } from 'gl-matrix';
 import { COLOR_BLANCO, COLOR_NEGRO } from '../constantes/visuales';
-import { ARBUSTO_ASPECTO, ARBUSTOS, CANTIDAD_GRAMA,FUEGO_ASPECTO, MAX_FUEGOS, SUELO_Y } from '../constantes/elementosEscena';
+import { ARBUSTO_ASPECTO, ARBUSTOS, CANTIDAD_GRAMA, SUELO_Y } from '../constantes/elementosEscena';
 import type { Dibujante } from '../gl/dibujante';
 import type { Recursos } from '../gl/recursos';
 import { nuevoNodo } from '../logica/arbol';
 import { generarGrama } from '../logica/nivel';
 import type { Arbusto, Nodo } from '../tipos';
-import { state } from '../estado';
 
 function crearBillboard(dib: Dibujante, r: Recursos, a: Arbusto): Nodo {
   const nodo: Nodo = nuevoNodo({
@@ -35,29 +34,8 @@ function crearBillboard(dib: Dibujante, r: Recursos, a: Arbusto): Nodo {
   return nodo;
 }
 
-/** Nodo del fuego número i: se dibuja sólo si existe state.fuegos[i] (igual que la bala y los blancos). */
-function crearFuego(dib: Dibujante, r: Recursos, i: number): Nodo {
-  const nodo: Nodo = nuevoNodo({
-    visible: () => i < state.fuegos.length,
-    actualizar: (l, s) => {
-      const f = s.fuegos[i];
-      if (!f) { nodo.orden = -1; return; }
-      const dx = s.ojo[0] - f.x;
-      const dz = s.ojo[2] - f.z;
-      nodo.orden = dx * dx + dz * dz;
-
-      mat4.translate(l, l, [f.x, SUELO_Y + f.alto / 2, f.z]);
-      mat4.rotateY(l, l, Math.atan2(dx, dz));
-      mat4.scale(l, l, [f.alto * FUEGO_ASPECTO, f.alto, 1]);
-    },
-    dibujar: (m) => dib.iluminado(r.quad, m, COLOR_BLANCO, { textura: r.fuego, emisivo: COLOR_BLANCO }),
-  });
-  return nodo;
-}
-
 /** Los arbustos del nivel más la grama aleatoria, todos bajo un mismo nodo que luego se ordena por distancia. */
 export function crearVegetacion(dib: Dibujante, r: Recursos): Nodo {
   const plantas = [...ARBUSTOS, ...generarGrama(CANTIDAD_GRAMA)];
-  const fuegos = Array.from({ length: MAX_FUEGOS }, (_, i) => crearFuego(dib, r, i));
-  return nuevoNodo({}, [...plantas.map((a) => crearBillboard(dib, r, a)), ...fuegos]);
+  return nuevoNodo({}, plantas.map((a) => crearBillboard(dib, r, a)));
 }

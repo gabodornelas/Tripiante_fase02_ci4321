@@ -26,16 +26,6 @@ export const ARBUSTO_ASPECTO = 53 / 42;
 export const CANTIDAD_GRAMA = 20;
 export const ALTO_GRAMA = 0.05;
 
-/** Fuego de la victoria */
-export const FUEGO_ASPECTO = 1;       // ancho / alto de tu fire.png (ajústalo)
-export const ALTO_FUEGO = 0.10;
-export const MAX_FUEGOS = 18;        // llamas máximas a la vez
-export const SEPARACION_FUEGO = 0.3;  // distancia entre llamas de la estela
-export const FUEGO_DISTANCIA = 0.1;   // del centro del tanque a la primera fila
-export const FUEGO_LATERAL = 0.1;    // separación entre llamas de una misma fila
-export const FUEGO_FILA = 0.1;        // separación entre una fila y la siguiente
-export const ESPERA_FUEGO = 5;        // segundos entre la victoria y la primera llama
-
 /** Distancia máxima a la que el tanque "avista" un blanco (si ningún muro se interpone). */
 export const DISTANCIA_AVISTAMIENTO = 3;
 
@@ -64,7 +54,7 @@ export const TANQUE_RADIO = 0.2;
 export const TANQUE_LIMITE = SUELO_MITAD - 0.2;
 
 // --- Velocidades ---
-export const VEL_TANQUE = 3.0;      // unidades por segundo
+export const VEL_TANQUE = 1.0;      // unidades por segundo
 export const VEL_GIRO = 1.8;        // rad/s al girar la base (A/D)
 export const VEL_TORRETA = 1.5;     // rad/s al girar la torreta (flechas izquierda/derecha)
 export const VEL_ELEVACION = 60;    // grados/s al subir o bajar el cañón (flechas arriba/abajo)

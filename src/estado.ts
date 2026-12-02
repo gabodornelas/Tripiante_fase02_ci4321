@@ -8,7 +8,7 @@ import type { State } from './tipos';
 import { apuntar, leerMovimiento } from './input';
 import { actualizarEscena } from './escena/escena';
 import type { Escena } from './escena/escena';
-import { actualizarFisica, moverTanque, dejarFuego, encenderVictoria } from './logica/fisica';
+import { actualizarFisica, moverTanque } from './logica/fisica';
 import { revisarAvistamientos } from './logica/vision';
 import { detenerMusica, sonidoAlerta, sonidoChoque, sonidoExplosion, sonidoRodaje, sonidoVictoria } from './sonido';
 
@@ -36,9 +36,6 @@ export const state: State = {
   },
   ojo: [0, 0, 0],
   rozando: false,
-  victoria: false,
-  tiempoVictoria: 0,
-  fuegos: [],
 };
 
 // Fase 2 del bucle: avanzamos la simulación dt segundos. Aquí nunca llamamos a WebGL.----------------------------------------------
@@ -56,10 +53,8 @@ export function actualizar(dt: number, esc: Escena): void {
     if (state.puntaje == state.targets.length){
       sonidoVictoria();
       detenerMusica();
-      encenderVictoria(state);
     }
   }
-  dejarFuego(dt, state);
 
   // Sonidos continuos del tanque
   const enMovimiento = avance !== 0 || giro !== 0;

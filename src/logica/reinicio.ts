@@ -21,7 +21,4 @@ export function reiniciar(state: State): void {
   state.bala.posicion = [0, 0, 0];
   state.bala.velocidad = [0, 0, 0];
   for (const t of state.targets) t.activo = true;
-  state.victoria = false;
-  state.tiempoVictoria = 0;
-  state.fuegos.length = 0;
 }
