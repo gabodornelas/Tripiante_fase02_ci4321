@@ -54,7 +54,7 @@ export const TANQUE_RADIO = 0.2;
 export const TANQUE_LIMITE = SUELO_MITAD - 0.2;
 
 // --- Velocidades ---
-export const VEL_TANQUE = 1.0;      // unidades por segundo
+export const VEL_TANQUE = 3.0;      // unidades por segundo
 export const VEL_GIRO = 1.8;        // rad/s al girar la base (A/D)
 export const VEL_TORRETA = 1.5;     // rad/s al girar la torreta (flechas izquierda/derecha)
 export const VEL_ELEVACION = 60;    // grados/s al subir o bajar el cañón (flechas arriba/abajo)

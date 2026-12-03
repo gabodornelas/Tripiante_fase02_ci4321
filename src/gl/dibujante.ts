@@ -22,15 +22,21 @@ export function crearDibujante(gl: WebGL2RenderingContext, ff: FF) {
   const texMatrix = mat3.create();
 
   // Enlaza la textura (o apaga el texturizado) y fija cuántas veces se repite con la matriz de textura
-  function usarTextura(textura: WebGLTexture | null, rep: readonly [number, number]): void {
+  function usarTextura(textura: WebGLTexture | null, rep: readonly [number, number],
+                      desp: readonly [number, number] = [0, 0]): void {
     if (textura) {
-      gl.bindTexture(gl.TEXTURE_2D, textura); // actúa sobre la unidad activa, que sigue siendo TEXTURE_UNIT
+      gl.bindTexture(gl.TEXTURE_2D, textura);
       ff.enable(TEXTURE_2D);
     } else {
       ff.disable(TEXTURE_2D);
     }
-    ff.setTextureMatrix(mat3.fromScaling(texMatrix, rep));
+    // Escala (rep) y traslación (desp): la traslación va en los elementos 6 y 7 de la mat3
+    mat3.fromScaling(texMatrix, rep);
+    texMatrix[6] = desp[0];
+    texMatrix[7] = desp[1];
+    ff.setTextureMatrix(texMatrix);
   }
+
 
   function dibujarMalla(malla: Malla): void {
     gl.bindVertexArray(malla.vao);
@@ -50,9 +56,10 @@ export function crearDibujante(gl: WebGL2RenderingContext, ff: FF) {
   }
 
   /** Sin iluminación (cielo e interfaz): el color es ff.setColor multiplicado por la textura. */
-  function sinLuz(malla: Malla, mundo: mat4, tinte: Color, textura: WebGLTexture): void {
+  function sinLuz(malla: Malla, mundo: mat4, tinte: Color, textura: WebGLTexture,
+                  rep: readonly [number, number] = [1, 1], desp: readonly [number, number] = [0, 0]): void {
     ff.setColor(tinte);
-    usarTextura(textura, [1, 1]);
+    usarTextura(textura, rep, desp);
     ff.setModelMatrix(mundo);
     dibujarMalla(malla);
   }

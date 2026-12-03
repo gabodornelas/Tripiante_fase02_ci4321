@@ -4,6 +4,7 @@ import {
 import { CAMARA_TERCERA } from '../constantes/visuales';
 import type { State } from '../tipos';
 
+
 /** Devuelve todo al estado inicial: el tanque, los blancos, el puntaje, el color y la cámara. */
 export function reiniciar(state: State): void {
   state.tanqueX = TANQUE_INICIO_X;

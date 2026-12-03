@@ -55,3 +55,37 @@ export function crearTexturaCirculo(gl: WebGL2RenderingContext): WebGLTexture {
   ctx.fill();
   return subirTextura(gl, canvas, gl.LINEAR, gl.CLAMP_TO_EDGE);
 }
+
+export const ATLAS_COLS = 16;
+export const ATLAS_FILAS = 6;
+const CELDA = 32;
+const PRIMER_CODIGO = 32; // espacio
+
+/** Atlas de fuente: los caracteres ASCII 32..126 en una cuadrícula, dibujados en un canvas 2D. */
+export function crearTexturaFuente(gl: WebGL2RenderingContext): WebGLTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_COLS * CELDA;
+  canvas.height = ATLAS_FILAS * CELDA;
+  const ctx = canvas.getContext('2d')!;
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff'; // blanco: el tinte de la interfaz lo colorea
+
+  for (let i = 0; i < ATLAS_COLS * ATLAS_FILAS; i++) {
+    const col = i % ATLAS_COLS;
+    const fila = Math.floor(i / ATLAS_COLS);
+    ctx.fillText(String.fromCharCode(PRIMER_CODIGO + i), col * CELDA + CELDA / 2, fila * CELDA + CELDA / 2 + 2);
+  }
+  return subirTextura(gl, canvas, gl.LINEAR, gl.CLAMP_TO_EDGE);
+}
+
+/** Desplazamiento (s, t) de la celda de un carácter. La escala de cada celda es 1/ATLAS_COLS × 1/ATLAS_FILAS. */
+export function uvCaracter(codigo: number): [number, number] {
+  const valido = codigo >= PRIMER_CODIGO && codigo < PRIMER_CODIGO + ATLAS_COLS * ATLAS_FILAS;
+  const i = (valido ? codigo : 63) - PRIMER_CODIGO; // fuera de rango: '?'
+  const col = i % ATLAS_COLS;
+  const fila = Math.floor(i / ATLAS_COLS);
+  // La textura se sube con FLIP_Y: la fila 0 del canvas (arriba) queda en t cercano a 1
+  return [col / ATLAS_COLS, 1 - (fila + 1) / ATLAS_FILAS];
+}

@@ -12,7 +12,7 @@ import { CANON_ALTURA, CANON_RADIO, RUEDA_ANCHO, RUEDA_RADIO } from '../constant
 import { RADIO_ESFERA } from '../constantes/elementosEscena';
 import { crearMalla } from './mallas';
 import type { Malla } from './mallas';
-import { cargarTextura, crearTexturaCirculo, crearTexturaEmoji } from './texturas';
+import { cargarTextura, crearTexturaCirculo, crearTexturaEmoji, crearTexturaFuente } from './texturas';
 
 export interface Recursos {
   // Mallas
@@ -32,6 +32,7 @@ export interface Recursos {
   caucho: WebGLTexture;
   emojis: WebGLTexture[]; // 0 = tercera persona, 1 = cenital, 2 = primera persona (el índice coincide con la cámara)
   circulo: WebGLTexture;
+  fuente: WebGLTexture;
 }
 
 const SEGMENTOS = 16;
@@ -63,5 +64,6 @@ export async function cargarRecursos(gl: WebGL2RenderingContext): Promise<Recurs
     madera, metal, camo, arbusto, cesped, caucho, cielo,
     emojis: ['🎥', '🛰️', '🎯'].map((e) => crearTexturaEmoji(gl, e)),
     circulo: crearTexturaCirculo(gl),
+    fuente: crearTexturaFuente(gl),
   };
 }

@@ -40,6 +40,6 @@ export const PAREDES: readonly (readonly [number, number, number, number])[] = [
  */
 export const TARGETS: readonly (readonly [number, number, number])[] = [
   [ 3.0, 0.72,  1.0], // callejón junto a la entrada
-  [ 4.0, 0.80, -3.0], // callejón sin salida de la derecha
   [-4.0, 0.70, -2.0], // pasillo exterior izquierdo
+  [ 4.0, 0.80, -3.0], // callejón sin salida de la derecha
 ];

@@ -17,14 +17,14 @@ function crear(url: string, volumen: number, loop = false): HTMLAudioElement {
   return audio;
 }
 
-const musica = crear(musicaUrl, 0.35, true);
+const musica = crear(musicaUrl, 1, true);
 const rodaje = crear(rodajeUrl, 0.1, true);
 const disparo = crear(disparoUrl, 0.8);
 const choque = crear(choqueUrl, 0.6);
 const explosion = crear(explosionUrl, 0.9);
 const alerta = crear(alertaUrl, 0.7);
 const zoom = crear(zoomUrl, 0.5);
-const laser = crear(laserUrl, 0.5);
+const laser = crear(laserUrl, 0.07);
 const victoria = crear(victoriaUrl, 0.5);
 
 /** Reproduce desde el inicio. El catch evita errores si el navegador todavía bloquea el audio. */

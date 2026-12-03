@@ -47,7 +47,7 @@ export const CAMARA_PRIMERA = 2;
 export const CANTIDAD_CAMARAS = 3;
 
 /** Tercera persona: detrás y arriba del tanque, en el marco local del tanque. */
-export const OJO_TERCERA: readonly [number, number, number] = [0, 0.5, 1.2];
+export const OJO_TERCERA: readonly [number, number, number] = [0, 0.5, 1];
 /** Tercera persona: el punto que mira, delante del tanque. */
 export const MIRA_TERCERA: readonly [number, number, number] = [0, 0.3, -0.8];
 
